@@ -22,7 +22,7 @@
 			<key>key</key>
 			<string>enabled</string>
 			<key>label</key>
-			<string>启用插件</string>
+			<string>桌面打开关闭时背景模糊</string>
 			<key>PostNotification</key>
 			<string>com.roxy.fullscreenfeatures/prefschanged</string>
 		</dict>
@@ -76,7 +76,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>若出现异常，可关闭上方开关，或在 /var/jb/var/mobile/ 下新建名为 .ffs_disabled 的空文件来彻底停用。</string>
+			<string>若出现异常，可关闭上方开关，或在 /var/mobile/ 下新建名为 .ffs_disabled 的空文件来彻底停用（兼容隐根环境）。</string>
 		</dict>
 		<dict>
 			<key>cell</key>

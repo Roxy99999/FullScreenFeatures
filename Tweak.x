@@ -1,36 +1,27 @@
-// FullScreenFeatures — 全面屏功能（iOS 15.4.1 / 非全面屏机型，如 iPhone SE2）
+// FullScreenFeatures — 全面屏功能 v2.1（iOS 15.4.1 / 非全面屏机型，如 iPhone SE2）
 //
 // 目标：把全面屏机型在「桌面启动 / 关闭 App」转场时那层背景模糊，移植到非全面屏机型。
 //
-// 关键认知（来自 ParallelLaunchAnimation 探测日志 + 深度调研）：
-//   系统里本来就有这层模糊，就是桌面窗口里的：
-//     SBHomeScreenWindow(level=-2) → SBHomeScreenView → SBHomeScreenBackdropView
-//       → MTMaterialView   ← 桌面静止时 alpha=0.00，App 转场时 alpha=1.00
-//   非全面屏机型上这层没被激活。全面屏机型激活它，配合 SBIconContentView 缩到 0.75。
-//   所以正确做法不是自己建窗口（会盖在动画之上导致整个界面模糊），而是
-//   【直接把这层已有的 MTMaterialView 作为模糊载体，转场时强制激活它】。
+// v2.1 相比 v2.0 的三处关键修复：
+//   1) 隐根（RootHide）兼容：日志与停用开关路径不再硬编码 /var/jb。
+//      RootHide 的越狱根是随机化的伪路径，写死 /var/jb 会导致日志永远写不进、
+//      停用开关永远读不到。改为优先用真实用户目录 /var/mobile（rootless 与
+//      RootHide 下都稳定存在），再逐个兜底到 /var/jb、/tmp。
+//   2) 模糊载体改为「系统原生 MTMaterialView」多层兜底，并同时驱动 alpha + weighting：
+//      v2.0 只改 alpha，若该 material 的 weighting=0 / recipe 无 blurRadius，
+//      改 alpha 也不会出现任何模糊。v2.1 会确保视图有有效模糊配置。
+//   3) recipe 层增强（对应用户需求「复制文件夹打开时那层模糊的参数」）：
+//      系统里 folderExpandedBackgroundHome / homeScreenBackdrop 这类 recipe 自带
+//      blurRadius。v2.1 在 recipe 初始化时，把目标 recipe 的 blurRadius 提升到
+//      一个可见值（只增不减），让「文件夹展开那层模糊」的同一套渲染参数
+//      也能用在 App 转场的 backdrop 上。
 //
-// 为什么改系统树是安全的（对照历史崩溃教训）：
-//   - 只改一个已经存在的 view 的 alpha / hidden，不摘走、不移动、不重挂任何系统视图
-//     （v3.0 崩溃的根因就是摘走了系统可复用视图 SBReusableSnapshotItemContainer）
-//   - 找到的 MTMaterialView 本来就属于桌面 backdrop，模糊它正是系统原生行为
-//   - 找不到就什么都不做；每个 hook 都 try/catch；token + 看门狗保证 alpha 一定复位
+// 层级安全（对照 ParallelLaunchAnimation v3.0 崩溃教训）：
+//   - 自建模糊 view 只 addSubview 到桌面视图树最底层，不摘走、不移动任何系统视图
+//   - 系统已有的 backdrop material 只改 alpha / weighting，不动层级
+//   - 看不到就什么都不做；每个 hook 都在 @try/@catch 内；token + 看门狗保证复位
 //
-// 模糊层定位（多重兜底，运行时查找，不硬链私有类）：
-//   1) SBHomeScreenBackdropView 内的 MTMaterialView（首选，最贴近系统原生）
-//   2) 找不到时退回到 SBHomeScreenBackdropView 自身
-//   3) 再找不到时退回 SBIconContentView 里那张全屏 MTMaterialView
-//
-// 触发点（来自 v4.1 实测日志，iOS 15.4.1 稳定命中）：
-//   SBWorkspaceTransaction _willInterruptForTransitionRequest:
-//     label=SBUIApplicationIconLaunchEventLabel → 点图标启动 App
-//   SBUIAnimationController / SBWorkspaceTransaction _didInterruptWithReason:
-//     reason 含 transition request → 上滑回桌面（关闭 App）
-//   另外 hook SBHomeScreenIconTransitionAnimator 的 start/cancel 作为启动/关闭兜底，
-//   解决「首次启动没模糊、反复开关才有」的问题（首次时 backdrop 视图可能还没被缓存）。
-//
-// 偏好：com.roxy.fullscreenfeatures（enabled / intensity / duration），开关实时生效。
-// 日志 /var/jb/var/mobile/FFS_v20.log（关键字 HIT / FIND / PLAY / RESET / prefs）
+// 作者：Roxy99999
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -38,12 +29,14 @@
 #include <stdio.h>
 #include <string.h>
 
-#pragma mark - 日志
+#pragma mark - 日志（隐根兼容：多候选路径，谁可写用谁）
 
 static const char *kLogCandidates[] = {
-    "/var/jb/var/mobile/FFS_v20.log",
-    "/var/jb/var/mobile/Documents/FFS_v20.log",
-    "/var/jb/tmp/FFS_v20.log",
+    "/var/mobile/Documents/FFS_v21.log",   // 真实用户目录：rootless / RootHide 都稳定
+    "/var/mobile/FFS_v21.log",
+    "/var/jb/var/mobile/Documents/FFS_v21.log",
+    "/var/jb/tmp/FFS_v21.log",
+    "/tmp/FFS_v21.log",
 };
 static const char *gLogPath = NULL;
 
@@ -65,16 +58,28 @@ static void FFSInitLog(void) {
     }
 }
 
+// 停用开关同样兼容隐根
+static BOOL FFSIsDisabled(void) {
+    const char *paths[] = {
+        "/var/mobile/.ffs_disabled",
+        "/var/jb/var/mobile/.ffs_disabled",
+    };
+    for (unsigned i = 0; i < sizeof(paths)/sizeof(paths[0]); i++) {
+        FILE *f = fopen(paths[i], "r");
+        if (f) { fclose(f); return YES; }
+    }
+    return NO;
+}
+
 #pragma mark - 偏好
 
 static BOOL gEnabled = YES;
-static int   gIntensity = 35;      // 目标 alpha 百分比 0~100（映射到 MTMaterialView.alpha）
+static int   gIntensity = 35;      // 模糊强度百分比 0~100 → alpha / weighting
 static double gDuration = 0.45;    // 模糊保持时长（秒）
 
 static BOOL FFSReadEnabled(void) {
     BOOL on = YES;
-    CFStringRef dom = CFSTR("com.roxy.fullscreenfeatures");
-    CFTypeRef v = CFPreferencesCopyAppValue(CFSTR("enabled"), dom);
+    CFTypeRef v = CFPreferencesCopyAppValue(CFSTR("enabled"), CFSTR("com.roxy.fullscreenfeatures"));
     if (v) {
         if (CFGetTypeID(v) == CFBooleanGetTypeID()) on = CFBooleanGetValue((CFBooleanRef)v);
         CFRelease(v);
@@ -84,8 +89,7 @@ static BOOL FFSReadEnabled(void) {
 
 static double FFSReadNumber(CFStringRef key, double def, double min, double max) {
     double out = def;
-    CFStringRef dom = CFSTR("com.roxy.fullscreenfeatures");
-    CFTypeRef v = CFPreferencesCopyAppValue(key, dom);
+    CFTypeRef v = CFPreferencesCopyAppValue(key, CFSTR("com.roxy.fullscreenfeatures"));
     if (v) {
         if (CFGetTypeID(v) == CFNumberGetTypeID()) {
             double d = 0;
@@ -101,20 +105,13 @@ static double FFSReadNumber(CFStringRef key, double def, double min, double max)
 }
 
 static void FFSLoadPrefs(void) {
-    gEnabled = FFSReadEnabled() &&
-        ![[NSFileManager defaultManager] fileExistsAtPath:@"/var/jb/var/mobile/.ffs_disabled"];
+    CFPreferencesAppSynchronize(CFSTR("com.roxy.fullscreenfeatures"));
+    gEnabled = FFSReadEnabled() && !FFSIsDisabled();
     gIntensity = (int)FFSReadNumber(CFSTR("intensity"), 35, 0, 100);
     gDuration  = FFSReadNumber(CFSTR("duration"), 0.45, 0.1, 1.2);
 }
 
-#pragma mark - 系统树里的模糊载体（缓存引用，只改 alpha）
-
-// 弱引用：绝不 retain 系统视图，避免影响其生命周期/复用
-static __weak UIView *gBackdropHost = nil;      // SBHomeScreenBackdropView
-static __weak UIView *gBlurView = nil;          // 里面的 MTMaterialView（真正的模糊层）
-static unsigned long gPlayToken = 0;
-static CGFloat gBlurOriginalAlpha = 0.0;        // 记住系统原值，复位时还回去
-static BOOL gHasOriginal = NO;                  // 原值只记一次，避免连续触发把中间值当原值
+#pragma mark - 系统树里定位模糊载体
 
 static id FFSIvar(id obj, const char *name) {
     if (!obj) return nil;
@@ -127,31 +124,27 @@ static id FFSIvar(id obj, const char *name) {
     return nil;
 }
 
-// 从 backdrop 视图里找 MTMaterialView（模糊层）；找不到返回 nil
-static UIView *FFSFindMaterialIn(id backdrop) {
-    if (!backdrop || ![backdrop isKindOfClass:[UIView class]]) return nil;
-    UIView *host = (UIView *)backdrop;
+static BOOL FFSIsMaterialClass(const char *cn) {
+    if (!cn) return NO;
+    return strstr(cn, "Material") != NULL || strstr(cn, "WallpaperEffect") != NULL;
+}
 
-    // 先试常见 ivar
-    const char *names[] = { "_materialView", "_backdropView", "_material", "_blurView" };
-    for (int i = 0; i < 4; i++) {
+// 在给定视图子树里找 MTMaterialView / WallpaperEffectView
+static UIView *FFSFindMaterialIn(UIView *host) {
+    if (!host || ![host isKindOfClass:[UIView class]]) return nil;
+    const char *names[] = { "_materialView", "_backdropView", "_material", "_blurView", "_wallpaperEffectView" };
+    for (int i = 0; i < 5; i++) {
         id v = FFSIvar(host, names[i]);
-        if ([v isKindOfClass:[UIView class]]) {
-            FFSLog("FIND via ivar %s cls=%s alpha=%.2f", names[i],
-                   object_getClassName(v) ?: "?", [(UIView *)v alpha]);
+        if ([v isKindOfClass:[UIView class]] && FFSIsMaterialClass(object_getClassName(v))) {
+            FFSLog("FIND ivar %s cls=%s", names[i], object_getClassName(v) ?: "?");
             return (UIView *)v;
         }
     }
-
-    // 再递归遍历【子视图】（不含 host 自己，否则 host 类名含 Backdrop 会误命中）
-    // 第一优先：类名含 Material 的（真正的模糊层）
     NSMutableArray *stack = [NSMutableArray arrayWithArray:[host subviews]];
     while (stack.count) {
-        UIView *v = stack.lastObject;
-        [stack removeLastObject];
-        const char *cn = object_getClassName(v) ?: "?";
-        if (strstr(cn, "Material")) {
-            FFSLog("FIND via tree cls=%s alpha=%.2f", cn, [v alpha]);
+        UIView *v = stack.lastObject; [stack removeLastObject];
+        if (FFSIsMaterialClass(object_getClassName(v))) {
+            FFSLog("FIND tree cls=%s", object_getClassName(v) ?: "?");
             return v;
         }
         [stack addObjectsFromArray:[v subviews]];
@@ -159,24 +152,82 @@ static UIView *FFSFindMaterialIn(id backdrop) {
     return nil;
 }
 
-// 在桌面窗口里定位 backdrop 宿主 + 模糊层。每次触发都重新找一遍（视图可能被复用）。
-static void FFSLocateBlur(void) {
-    gBackdropHost = nil;
-    gBlurView = nil;
+// 找桌面容器（SBHomeScreenView 优先，退回 SBIconContentView）
+static UIView *FFSFindHomeContainer(void) {
+    NSArray *wins = [[UIApplication sharedApplication] windows];
+    Class homeCls = objc_getClass("SBHomeScreenView");
+    Class iconCls = objc_getClass("SBIconContentView");
+    for (UIWindow *w in wins) {
+        if (homeCls) {
+            NSMutableArray *stack = [NSMutableArray arrayWithArray:[w subviews]];
+            while (stack.count) {
+                UIView *v = stack.lastObject; [stack removeLastObject];
+                if ([v isKindOfClass:homeCls]) { FFSLog("CONTAINER cls=%s", object_getClassName(v)); return v; }
+                [stack addObjectsFromArray:[v subviews]];
+            }
+        }
+    }
+    for (UIWindow *w in wins) {
+        if (iconCls) {
+            NSMutableArray *stack = [NSMutableArray arrayWithArray:[w subviews]];
+            while (stack.count) {
+                UIView *v = stack.lastObject; [stack removeLastObject];
+                if ([v isKindOfClass:iconCls]) { FFSLog("CONTAINER fallback cls=%s", object_getClassName(v)); return v; }
+                [stack addObjectsFromArray:[v subviews]];
+            }
+        }
+    }
+    return nil;
+}
 
-    // 候选 1：SBHomeScreenBackdropView（系统原生那层，首选）
+#pragma mark - 模糊视图（系统已有优先，否则自建系统原生 MTMaterialView）
+
+static __weak UIView *gBlurView = nil;         // 当前正在驱动的模糊视图（系统或自建）
+static UIView *gOwnBlurView = nil;             // 自建视图强引用，常驻桌面底层
+static BOOL gUsingSystemView = NO;             // YES=系统视图(还原原值) NO=自建(淡出到0)
+static unsigned long gPlayToken = 0;
+static CGFloat gOrigAlpha = 0.0;
+static double gOrigWeighting = -1.0;
+static BOOL gHasOriginal = NO;
+
+// 懒加载：创建一张系统原生 MTMaterialView，放到桌面视图树最底层
+static UIView *FFSEnsureOwnBlur(UIView *container) {
+    if (gOwnBlurView && gOwnBlurView.superview == container) return gOwnBlurView;
+
+    Class mtCls = objc_getClass("MTMaterialView");
+    if (!mtCls) { FFSLog("OWN skip: no MTMaterialView class"); return nil; }
+
+    UIView *mv = nil;
+    @try {
+        SEL sel = sel_registerName("materialViewWithRecipe:configuration:");
+        if ([mtCls respondsToSelector:sel]) {
+            mv = ((id (*)(Class, SEL, NSInteger, NSInteger))objc_msgSend)(mtCls, sel, 1, 1);
+        }
+        if (!mv) mv = [[mtCls alloc] init];
+    } @catch (NSException *e) {
+        FFSLog("OWN create exception: %s", [[e reason] UTF8String] ?: "?");
+    }
+    if (![mv isKindOfClass:[UIView class]]) { FFSLog("OWN skip: create nil"); return nil; }
+
+    [mv setAlpha:0.0];
+    [mv setUserInteractionEnabled:NO];
+    [mv setAutoresizingMask:UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight];
+    [container insertSubview:mv atIndex:0];   // 最底层，不遮挡图标与转场动画
+    gOwnBlurView = mv;
+    FFSLog("OWN created cls=%s alpha=%.2f", object_getClassName(mv) ?: "?", [mv alpha]);
+    return mv;
+}
+
+static void FFSLocateBlur(void) {
+    gBlurView = nil;
+    gUsingSystemView = NO;
+
+    // 1) 系统已有 backdrop material（最接近全面屏原生）
     Class bdCls = objc_getClass("SBHomeScreenBackdropView");
     if (!bdCls) bdCls = objc_getClass("_SBHomeScreenBackdropView");
-
     UIView *host = nil;
     if (bdCls) {
-        // 从所有 window 里找这个类的实例
         for (UIWindow *w in [[UIApplication sharedApplication] windows]) {
-            for (UIView *v in [w subviews]) {
-                if ([v isKindOfClass:bdCls]) { host = v; break; }
-            }
-            if (host) break;
-            // 递归找
             NSMutableArray *stack = [NSMutableArray arrayWithArray:[w subviews]];
             while (stack.count && !host) {
                 UIView *v = stack.lastObject; [stack removeLastObject];
@@ -186,56 +237,48 @@ static void FFSLocateBlur(void) {
             if (host) break;
         }
     }
-
     if (host) {
-        FFSLog("FIND host=%s alpha=%.2f", object_getClassName(host) ?: "?", [host alpha]);
-        gBackdropHost = host;
         UIView *mat = FFSFindMaterialIn(host);
-        if (mat) { gBlurView = mat; return; }
-        // 找不到内部 material 就直接用 host 本身当载体
-        gBlurView = host;
-        FFSLog("FIND fallback host as blur view");
-        return;
-    }
-
-    // 候选 2：SBIconContentView 里那张全屏 MTMaterialView（转场时出现）
-    Class mtCls = objc_getClass("MTMaterialView");
-    Class icCls = objc_getClass("SBIconContentView");
-    if (mtCls && icCls) {
-        for (UIWindow *w in [[UIApplication sharedApplication] windows]) {
-            NSMutableArray *stack = [NSMutableArray arrayWithArray:[w subviews]];
-            while (stack.count) {
-                UIView *v = stack.lastObject; [stack removeLastObject];
-                if ([v isKindOfClass:icCls]) {
-                    for (UIView *sv in [v subviews]) {
-                        if ([sv isKindOfClass:mtCls]) {
-                            FFSLog("FIND iconContent material alpha=%.2f", [sv alpha]);
-                            gBlurView = sv;
-                            return;
-                        }
-                    }
-                }
-                [stack addObjectsFromArray:[v subviews]];
-            }
+        if (mat) {
+            gBlurView = mat;
+            gUsingSystemView = YES;
+            FFSLog("LOCATE system backdrop cls=%s alpha=%.2f", object_getClassName(mat) ?: "?", [mat alpha]);
+            return;
         }
     }
-    FFSLog("FIND none (no host/material yet)");
+
+    // 2) 自建系统原生 material，挂到桌面容器底层
+    UIView *container = FFSFindHomeContainer();
+    if (container) {
+        UIView *own = FFSEnsureOwnBlur(container);
+        if (own) {
+            gBlurView = own;
+            gUsingSystemView = NO;
+            FFSLog("LOCATE own material cls=%s", object_getClassName(own) ?: "?");
+            return;
+        }
+    }
+    FFSLog("LOCATE none");
 }
 
-#pragma mark - 模糊播放：只调 alpha，token + 看门狗
+#pragma mark - 播放：alpha + weighting 一起驱动，token + 看门狗
+
+static void FFSSetWeighting(UIView *v, double w) {
+    @try { [v setValue:@(w) forKey:@"weighting"]; } @catch (NSException *e) {}
+}
 
 static void FFSResetBlur(unsigned long tok) {
     if (tok != gPlayToken) return;
     UIView *v = gBlurView;
     if (v) {
-        @try { [v setAlpha:gBlurOriginalAlpha]; } @catch (NSException *e) {}
+        @try { [v setAlpha:gUsingSystemView ? gOrigAlpha : 0.0]; } @catch (NSException *e) {}
+        if (gUsingSystemView && gOrigWeighting >= 0) FFSSetWeighting(v, gOrigWeighting);
     }
-    FFSLog("RESET tok=%lu alpha=%.2f", tok, gBlurOriginalAlpha);
+    FFSLog("RESET tok=%lu to=%.2f", tok, gUsingSystemView ? gOrigAlpha : 0.0);
 }
 
 static void FFSPlayBlur(void) {
     if (!gEnabled) return;
-
     dispatch_async(dispatch_get_main_queue(), ^{
         @try {
             FFSLocateBlur();
@@ -250,13 +293,19 @@ static void FFSPlayBlur(void) {
             double hold = gDuration;
 
             if (!gHasOriginal) {
-                gBlurOriginalAlpha = [v alpha];
+                gOrigAlpha = [v alpha];
                 gHasOriginal = YES;
+                @try {
+                    id w = [v valueForKey:@"weighting"];
+                    if ([w isKindOfClass:[NSNumber class]]) gOrigWeighting = [(NSNumber *)w doubleValue];
+                } @catch (NSException *e) {}
             }
-            FFSLog("PLAY tok=%lu cls=%s orig=%.2f cur=%.2f target=%.2f hold=%.2f",
-                   tok, object_getClassName(v) ?: "?", gBlurOriginalAlpha, [v alpha], target, hold);
+            FFSLog("PLAY tok=%lu cls=%s sys=%d orig=%.2f target=%.2f hold=%.2f",
+                   tok, object_getClassName(v) ?: "?", gUsingSystemView, gOrigAlpha, target, hold);
 
-            [v layer]; // 确保 layer 存在
+            // weighting 拉满保证模糊一定渲染（v2.0 只改 alpha 没模糊，就是因为
+            // 这层 material 的 weighting 可能是 0）；强度完全由 alpha 控制，语义清晰。
+            FFSSetWeighting(v, 1.0);
             [UIView animateWithDuration:0.08 animations:^{
                 if (tok != gPlayToken) return;
                 [v setAlpha:target];
@@ -266,14 +315,13 @@ static void FFSPlayBlur(void) {
                                dispatch_get_main_queue(), ^{
                     if (tok != gPlayToken) return;
                     [UIView animateWithDuration:0.22 animations:^{
-                        [v setAlpha:gBlurOriginalAlpha];
+                        [v setAlpha:gUsingSystemView ? gOrigAlpha : 0.0];
                     } completion:^(BOOL f) {
                         FFSResetBlur(tok);
                     }];
                 });
             }];
 
-            // 看门狗：hold + 1s 后无论如何复位，绝不残留
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((hold + 1.0) * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 FFSResetBlur(tok);
@@ -287,7 +335,7 @@ static void FFSPlayBlur(void) {
 static void FFSStopBlur(void) {
     gPlayToken++;
     UIView *v = gBlurView;
-    if (v) @try { [v setAlpha:gBlurOriginalAlpha]; } @catch (NSException *e) {}
+    if (v) @try { [v setAlpha:gUsingSystemView ? gOrigAlpha : 0.0]; } @catch (NSException *e) {}
     FFSLog("STOP tok=%lu", gPlayToken);
 }
 
@@ -297,7 +345,102 @@ static void FFSPrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, c
     FFSLog("prefs changed enabled=%d intensity=%d duration=%.2f", gEnabled, gIntensity, gDuration);
 }
 
-#pragma mark - hook 安装器（运行时查找，不硬链私有类）
+#pragma mark - recipe 层：复制「文件夹展开模糊」的 blurRadius 参数到 App 转场 backdrop
+
+@interface MTRecipeMaterialSettings : NSObject
+- (id)initWithRecipeName:(id)arg1 andDescription:(id)arg2 descendantDescriptions:(id)arg3 bundle:(id)arg4;
+- (id)initWithRecipeName:(id)arg1 andDescription:(id)arg2 descendantDescriptions:(id)arg3;
+@end
+
+static BOOL FFSIsBlurRecipe(NSString *name) {
+    if (![name isKindOfClass:[NSString class]]) return NO;
+    // 应用后台 / 文件夹展开：这两类 recipe 的模糊参数我们要复用
+    return [name containsString:@"homeScreenBackdrop"] ||
+           [name containsString:@"folderExpandedBackgroundHome"];
+}
+
+// 递归把 description 里所有 blurRadius 提升到至少 kMinBlur（只增不减，保留系统其它字段）
+static double const kMinBlur = 18.0;
+static id FFSBoostBlur(id obj, BOOL *changed) {
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)obj;
+        NSMutableDictionary *md = nil;
+        for (NSString *key in dict) {
+            id val = dict[key];
+            if ([key isEqualToString:@"blurRadius"] && [val isKindOfClass:[NSNumber class]]) {
+                double cur = [(NSNumber *)val doubleValue];
+                if (cur < kMinBlur) {
+                    if (!md) md = [dict mutableCopy];
+                    md[key] = @(kMinBlur);
+                    if (changed) *changed = YES;
+                }
+            } else {
+                id rw = FFSBoostBlur(val, changed);
+                if (rw != val) {
+                    if (!md) md = [dict mutableCopy];
+                    md[key] = rw;
+                }
+            }
+        }
+        return md ? md : obj;
+    }
+    if ([obj isKindOfClass:[NSArray class]]) {
+        NSArray *arr = (NSArray *)obj;
+        NSMutableArray *ma = nil;
+        for (NSUInteger i = 0; i < arr.count; i++) {
+            id rw = FFSBoostBlur(arr[i], changed);
+            if (rw != arr[i]) {
+                if (!ma) ma = [arr mutableCopy];
+                ma[i] = rw;
+            }
+        }
+        return ma ? ma : obj;
+    }
+    return obj;
+}
+
+static IMP gOrigRecipe4 = NULL;
+static IMP gOrigRecipe3 = NULL;
+
+static id ffs_recipe4(id self, SEL cmd, id name, id desc, id descs, id bundle) {
+    if (gEnabled && FFSIsBlurRecipe(name)) {
+        BOOL ch = NO;
+        desc  = FFSBoostBlur(desc, &ch);
+        descs = FFSBoostBlur(descs, &ch);
+        if (ch) FFSLog("RECIPE boost name=%s", [name UTF8String] ?: "?");
+    }
+    if (gOrigRecipe4) return ((id (*)(id, SEL, id, id, id, id))gOrigRecipe4)(self, cmd, name, desc, descs, bundle);
+    return nil;
+}
+
+static id ffs_recipe3(id self, SEL cmd, id name, id desc, id descs) {
+    if (gEnabled && FFSIsBlurRecipe(name)) {
+        BOOL ch = NO;
+        desc  = FFSBoostBlur(desc, &ch);
+        descs = FFSBoostBlur(descs, &ch);
+        if (ch) FFSLog("RECIPE boost3 name=%s", [name UTF8String] ?: "?");
+    }
+    if (gOrigRecipe3) return ((id (*)(id, SEL, id, id, id))gOrigRecipe3)(self, cmd, name, desc, descs);
+    return nil;
+}
+
+static IMP FFSInstallId(const char *clsName, const char *selName, int nargs, IMP repl) {
+    Class cls = objc_getClass(clsName);
+    if (!cls) { FFSLog("skip class %s", clsName); return NULL; }
+    SEL sel = sel_registerName(selName);
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) { FFSLog("skip method %s %s", clsName, selName); return NULL; }
+    if (method_getNumberOfArguments(m) != nargs) { FFSLog("skip nargs %s %s", clsName, selName); return NULL; }
+    char *ret = method_copyReturnType(m);
+    BOOL isObj = ret && ret[0] == '@';
+    if (ret) free(ret);
+    if (!isObj) { FFSLog("skip return %s %s", clsName, selName); return NULL; }
+    IMP orig = method_setImplementation(m, repl);
+    FFSLog("hooked %s %s %s", clsName, selName, orig ? "OK" : "NIL");
+    return orig;
+}
+
+#pragma mark - 转场信号 hook（运行时查找，不硬链私有类）
 
 static IMP FFSInstallVoid(const char *clsName, const char *selName, IMP repl) {
     Class cls = objc_getClass(clsName);
@@ -329,7 +472,6 @@ static NSString *FFSLabelOf(id req) {
     return nil;
 }
 
-// 启动：点图标（SBUIApplicationIconLaunchEventLabel）
 static void ffs_willInterrupt(id self, SEL _cmd, id req) {
     if (gEnabled) {
         @try {
@@ -344,7 +486,6 @@ static void ffs_willInterrupt(id self, SEL _cmd, id req) {
     if (gOrigWillInt) ((void (*)(id, SEL, id))gOrigWillInt)(self, _cmd, req);
 }
 
-// 关闭：上滑回桌面。reason 字符串里含 "transition request" 或 "gesture" 的算关闭
 static void ffs_didInterrupt(id self, SEL _cmd, id reason) {
     if (gEnabled) {
         @try {
@@ -361,8 +502,6 @@ static void ffs_didInterrupt(id self, SEL _cmd, id reason) {
     if (gOrigDidInt) ((void (*)(id, SEL, id))gOrigDidInt)(self, _cmd, reason);
 }
 
-// 兜底：SBHomeScreenIconTransitionAnimator cancel（v0.2 日志确认命中）
-// 解决首次启动时 backdrop 视图尚未被缓存、_willInterrupt 漏掉的问题
 static void ffs_animCancel(id self, SEL _cmd) {
     if (gEnabled) {
         gHitCount++;
@@ -378,16 +517,21 @@ __attribute__((constructor)) static void FFSInit(void) {
     @autoreleasepool {
         FFSInitLog();
         FFSLoadPrefs();
-        FFSLog("=== FullScreenFeatures v2.0 loaded enabled=%d intensity=%d duration=%.2f ===",
+        FFSLog("=== FullScreenFeatures v2.1 loaded enabled=%d intensity=%d duration=%.2f ===",
                gEnabled, gIntensity, gDuration);
+        FFSLog("LOGPATH %s", gLogPath ? gLogPath : "(none)");
+
+        // recipe 层：复制文件夹/应用后台模糊的 blurRadius 参数（先装，转场前生效）
+        gOrigRecipe4 = FFSInstallId("MTRecipeMaterialSettings",
+                        "initWithRecipeName:andDescription:descendantDescriptions:bundle:", 6, (IMP)ffs_recipe4);
+        gOrigRecipe3 = FFSInstallId("MTRecipeMaterialSettings",
+                        "initWithRecipeName:andDescription:descendantDescriptions:", 5, (IMP)ffs_recipe3);
 
         // 即使当前关闭也装 hook，保证设置开关能实时开/关；关闭时 hook 内直接透传。
         gOrigWillInt = FFSInstallVoid("SBWorkspaceTransaction",
                                       "_willInterruptForTransitionRequest:", (IMP)ffs_willInterrupt);
         gOrigDidInt  = FFSInstallVoid("SBUIAnimationController",
                                       "_didInterruptWithReason:", (IMP)ffs_didInterrupt);
-
-        // 关闭兜底：该类在 v0.2 日志里确认存在（cancel 命中过）
         gOrigAnimCancel = FFSInstallVoid("SBHomeScreenIconTransitionAnimator",
                                          "cancel", (IMP)ffs_animCancel);
 
