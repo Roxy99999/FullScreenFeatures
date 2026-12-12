@@ -28,77 +28,25 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSSliderCell</string>
+			<string>PSSwitchCell</string>
 			<key>default</key>
-			<real>35</real>
+			<false/>
 			<key>defaults</key>
 			<string>com.roxy.fullscreenfeatures</string>
 			<key>key</key>
-			<string>intensity</string>
+			<string>fallback</string>
 			<key>label</key>
-			<string>模糊强度</string>
-			<key>min</key>
-			<real>0</real>
-			<key>max</key>
-			<real>100</real>
-			<key>showValue</key>
-			<true/>
+			<string>垫底手段（备用模糊层）</string>
 			<key>PostNotification</key>
 			<string>com.roxy.fullscreenfeatures/prefschanged</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<real>0.45</real>
-			<key>defaults</key>
-			<string>com.roxy.fullscreenfeatures</string>
-			<key>key</key>
-			<string>duration</string>
-			<key>label</key>
-			<string>模糊持续时间</string>
-			<key>min</key>
-			<real>0.1</real>
-			<key>max</key>
-			<real>1.2</real>
-			<key>showValue</key>
-			<true/>
-			<key>PostNotification</key>
-			<string>com.roxy.fullscreenfeatures/prefschanged</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>为 iPhone SE2 等非全面屏机型，在桌面点图标启动 App、以及上滑回桌面关闭 App 的转场过程中，铺上一层与全面屏机型同类的背景高斯模糊。模糊强度越高越明显，持续时间越长模糊停留越久。修改设置后即时生效，无需注销。</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>若出现异常，可关闭上方开关，或在 /var/mobile/ 下新建名为 .ffs_disabled 的空文件来彻底停用（兼容隐根环境）。</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
-			<string>注销 SpringBoard（重启用户空间）</string>
+			<string>重置插件参数</string>
 			<key>action</key>
-			<string>respring</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>关于</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSLinkCell</string>
-			<key>label</key>
-			<string>关注插件作者</string>
-			<key>action</key>
-			<string>followAuthor</string>
+			<string>resetPrefs</string>
 		</dict>
 	</array>
 </dict>

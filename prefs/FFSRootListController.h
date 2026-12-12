@@ -22,4 +22,5 @@
 @interface FFSRootListController : PSListController
 - (void)respring;
 - (void)followAuthor;
+- (void)resetPrefs;
 @end
