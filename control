@@ -1,9 +1,9 @@
 Package: com.roxy.fullscreenfeatures
 Name: 全面屏功能
-Version: 1.0
+Version: 2.0
 Architecture: iphoneos-arm64
 Maintainer: Roxy99999
 Author: Roxy99999
-Description: 全面屏功能：为 iPhone SE2 等非全面屏机型，在桌面启动/关闭 App 转场时加上全面屏机型那层原生背景模糊效果。强度、时长可调，随时开关。
+Description: 全面屏功能：为 iPhone SE2 等非全面屏机型，直接激活桌面系统原生的背景模糊层，在启动/关闭 App 转场时呈现全面屏机型同款模糊效果，不新建窗口、不遮挡界面。强度、时长可调，随时开关。
 Depends: mobilesubstrate
 Section: Tweaks
