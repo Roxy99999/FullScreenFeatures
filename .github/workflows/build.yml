@@ -13,7 +13,14 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install build tools
-        run: brew install dpkg ldid
+        run: |
+          # 强制用预编译 bottle，避免 macos-15 上 openssl 等 11 个 formula 从源码编译
+          # （上次就是源码编译 24 分钟后 brew link openssl@3 冲突失败）
+          if ! brew install --force-bottle dpkg ldid; then
+            echo "::notice::bottle install failed, retry with link fix"
+            brew link --overwrite openssl@3 || true
+            brew install --force-bottle dpkg ldid
+          fi
 
       - name: Install Theos (SDK included as submodule)
         run: |
