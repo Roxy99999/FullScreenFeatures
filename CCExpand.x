@@ -140,7 +140,7 @@ static void CCEApplyShift(UIView *view) {
 - (void)viewDidLayoutSubviews {
     %orig;
     @try {
-        UIView *grid = (UIView *)[self performSelector:@selector(moduleCollectionView)];
+        UIView *grid = (UIView *)[(id)self performSelector:@selector(moduleCollectionView)];
         CCEApplyShift(grid);
     } @catch (NSException *e) {}
 }

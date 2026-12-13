@@ -44,7 +44,7 @@ if (-not $deb) {
     Write-Error "zip 内未找到 deb"
     exit 1
 }
-$finalName = "FullScreenFeatures_3.0.1_rootless.deb"
+$finalName = "FullScreenFeatures_3.0.2_rootless.deb"
 $finalPath = Join-Path $OutDir $finalName
 Copy-Item -Path $deb.FullName -Destination $finalPath -Force
 Write-Output "DEB: $finalPath ($((Get-Item $finalPath).Length) bytes)"

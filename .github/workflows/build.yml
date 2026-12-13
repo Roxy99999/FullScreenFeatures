@@ -12,14 +12,17 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # 提速点 1：强制用预编译 bottle，避免 dpkg/ldid 触发 openssl 源码编译（原来 20+ 分钟）
-      - name: Install build tools (bottle first)
+      # 提速点 1：Intel macOS 的 Homebrew 已不提供 bottle，源码编译要 28 分钟。
+      # 直接下载 Procursus 预编译的 ldid；deb 打包改用仓库内 pack_deb.py，不依赖 dpkg。
+      - name: Install ldid (prebuilt)
         run: |
-          brew install --force-bottle dpkg ldid \
-            || brew install dpkg ldid \
-            || echo "::notice::brew install returned non-zero, checking tools directly"
-          echo "dpkg-deb=$(command -v dpkg-deb) ldid=$(command -v ldid)"
-          test -x "$(command -v dpkg-deb)" && test -x "$(command -v ldid)"
+          mkdir -p "$HOME/.ffstools"
+          curl -fsSL -o "$HOME/.ffstools/ldid" \
+            https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64
+          chmod +x "$HOME/.ffstools/ldid"
+          echo "$HOME/.ffstools" >> "$GITHUB_PATH"
+          test -x "$HOME/.ffstools/ldid"
+          python3 --version
 
       # 提速点 2：浅克隆 + 浅 submodule，只取当前 SDK（原来完整递归克隆几个 GB）
       - name: Install Theos (shallow)

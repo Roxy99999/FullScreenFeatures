@@ -56,5 +56,5 @@ chmod 0755 "$BUNDLE_DIR/FullScreenFeaturesPrefs.bundle/FullScreenFeaturesPrefs"
 
 # 6) 打包
 cd "$STAGE"
-dpkg-deb -Zgzip -b . "$ROOT/FullScreenFeatures.deb" || exit 1
-echo "DEB: $ROOT/FullScreenFeatures.deb ($(stat -f%z "$ROOT/FullScreenFeatures.deb" 2>/dev/null || stat -c%s "$ROOT/FullScreenFeatures.deb") bytes)"
+python3 "$ROOT/pack_deb.py" "$STAGE" "$ROOT/FullScreenFeatures.deb" || exit 1
+[ -s "$ROOT/FullScreenFeatures.deb" ] || { echo "::error::empty deb"; exit 1; }
