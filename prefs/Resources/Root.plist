@@ -42,6 +42,74 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>控制中心快捷开关扩展</string>
+			<key>footerText</key>
+			<string>将非全面屏控制中心底部快捷开关扩展到指定行数；上移距离用于给新增行腾出空间，0 表示不移动。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.roxy.fullscreenfeatures</string>
+			<key>key</key>
+			<string>ccEnabled</string>
+			<key>label</key>
+			<string>启用快捷开关扩展</string>
+			<key>PostNotification</key>
+			<string>com.roxy.fullscreenfeatures/prefschanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>default</key>
+			<integer>3</integer>
+			<key>defaults</key>
+			<string>com.roxy.fullscreenfeatures</string>
+			<key>key</key>
+			<string>ccRows</string>
+			<key>label</key>
+			<string>显示行数</string>
+			<key>validValues</key>
+			<array>
+				<integer>2</integer>
+				<integer>3</integer>
+				<integer>4</integer>
+			</array>
+			<key>validTitles</key>
+			<array>
+				<string>2 行</string>
+				<string>3 行</string>
+				<string>4 行</string>
+			</array>
+			<key>PostNotification</key>
+			<string>com.roxy.fullscreenfeatures/prefschanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>44</real>
+			<key>defaults</key>
+			<string>com.roxy.fullscreenfeatures</string>
+			<key>key</key>
+			<string>ccShift</string>
+			<key>label</key>
+			<string>整体上移距离</string>
+			<key>min</key>
+			<real>0</real>
+			<key>max</key>
+			<real>120</real>
+			<key>showValue</key>
+			<true/>
+			<key>PostNotification</key>
+			<string>com.roxy.fullscreenfeatures/prefschanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>重置插件参数</string>

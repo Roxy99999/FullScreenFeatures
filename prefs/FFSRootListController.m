@@ -45,15 +45,18 @@ extern char **environ;
 
 - (void)resetPrefs {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"重置插件参数"
-                                                                 message:@"将本插件所有设置恢复默认（主开关开启、垫底手段关闭），确定继续？"
+                                                                 message:@"将本插件所有设置恢复默认（模糊开启、垫底关闭、控制中心扩展开启且为 3 行），确定继续？"
                                                           preferredStyle:UIAlertControllerStyleAlert];
     UIAlertAction *cancel = [UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil];
     __weak typeof(self) weakSelf = self;
     UIAlertAction *confirm = [UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
         CFStringRef domain = CFSTR("com.roxy.fullscreenfeatures");
         // 清掉所有已知键，恢复默认值
-        const CFStringRef keys[] = { CFSTR("enabled"), CFSTR("fallback"), CFSTR("intensity"), CFSTR("duration") };
-        for (int i = 0; i < 4; i++) CFPreferencesSetAppValue(keys[i], NULL, domain);
+        const CFStringRef keys[] = {
+            CFSTR("enabled"), CFSTR("fallback"), CFSTR("intensity"), CFSTR("duration"),
+            CFSTR("ccEnabled"), CFSTR("ccRows"), CFSTR("ccShift")
+        };
+        for (int i = 0; i < 7; i++) CFPreferencesSetAppValue(keys[i], NULL, domain);
         CFPreferencesAppSynchronize(domain);
 
         // 同时删除 plist 文件本体（兼容 rootless / 隐根两种位置）

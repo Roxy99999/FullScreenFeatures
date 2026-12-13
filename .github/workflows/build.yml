@@ -12,25 +12,20 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install build tools
+      # 提速点 1：强制用预编译 bottle，避免 dpkg/ldid 触发 openssl 源码编译（原来 20+ 分钟）
+      - name: Install build tools (bottle first)
         run: |
-          # macos-15-intel 偶尔无 bottle 会源码编译，openssl@3 的 brew link 冲突会让命令返回非 0，
-          # 但 dpkg/ldid 通常已装好。所以：install 后按「命令是否真的可用」判断，而不是退出码。
-          brew install dpkg ldid || echo "::notice::brew returned non-zero (likely openssl link warning)"
-          brew link --overwrite openssl@3 2>/dev/null || true
-          # 兜底：若 dpkg-deb / ldid 仍不可用，修复 link 后再装一次
-          if ! command -v dpkg-deb >/dev/null || ! command -v ldid >/dev/null; then
-            echo "::notice::tools still missing, retry after link fix"
-            brew unlink openssl@1.1 2>/dev/null || true
-            brew link --overwrite openssl@3 2>/dev/null || true
-            brew install dpkg ldid || true
-          fi
+          brew install --force-bottle dpkg ldid \
+            || brew install dpkg ldid \
+            || echo "::notice::brew install returned non-zero, checking tools directly"
           echo "dpkg-deb=$(command -v dpkg-deb) ldid=$(command -v ldid)"
           test -x "$(command -v dpkg-deb)" && test -x "$(command -v ldid)"
 
-      - name: Install Theos (SDK included as submodule)
+      # 提速点 2：浅克隆 + 浅 submodule，只取当前 SDK（原来完整递归克隆几个 GB）
+      - name: Install Theos (shallow)
         run: |
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          git clone --depth 1 --recurse-submodules --shallow-submodules \
+            https://github.com/theos/theos.git "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
 
       - name: Compile tweak
